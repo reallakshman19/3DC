@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - ci/fbx-runtime-002a-certification
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
