@@ -1,0 +1,124 @@
+name: FBX Runtime 003 certification
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Rebuild, reproduce and test
+        id: certification
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          mkdir -p certification
+          exec > >(tee certification/certification.log) 2>&1
+          status=0
+
+          echo "HEAD=$(git rev-parse HEAD)"
+          git show -s --format='%H %P %s' HEAD
+          node --version
+          uname -a
+
+          sudo apt-get update || status=$?
+          sudo apt-get install -y clang-18 lld-18 wasi-libc python3 || status=$?
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          clang-18 --version | tee certification/clang-version.txt || status=$?
+          wasm-ld-18 --version | tee certification/wasm-ld-version.txt || status=$?
+          dpkg-query -W -f='${Package} ${Version}\n' clang-18 lld-18 wasi-libc | tee certification/toolchain-packages.txt || status=$?
+          find /usr -maxdepth 4 \( -path '*wasm32-wasi*' -o -path '*wasi*libc*' \) -print | sort | tee certification/wasi-paths.txt
+
+          if [ "$status" -eq 0 ]; then
+            echo '=== first deterministic build ==='
+            CC=clang-18 WASI_SYSROOT=/usr bash scripts/fbx/build-ufbx-wasm.sh || status=$?
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            cp third_party/ufbx/fbx_parser.wasm certification/fbx_parser.first.wasm
+            sha256sum certification/fbx_parser.first.wasm | tee certification/first.sha256
+            first_sha="$(sha256sum certification/fbx_parser.first.wasm | awk '{print $1}')"
+            python3 - "$first_sha" <<'PY'
+          import json, pathlib, sys
+          path = pathlib.Path('third_party/ufbx/provenance.json')
+          value = json.loads(path.read_text())
+          value['buildCommand'] = 'CC=clang-18 WASI_SYSROOT=/usr bash scripts/fbx/build-ufbx-wasm.sh'
+          value['wasmSha256'] = sys.argv[1]
+          path.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n')
+          PY
+            cp third_party/ufbx/provenance.json certification/provenance.json
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            echo '=== second deterministic build ==='
+            rm -f third_party/ufbx/fbx_parser.wasm
+            CC=clang-18 WASI_SYSROOT=/usr bash scripts/fbx/build-ufbx-wasm.sh || status=$?
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            cp third_party/ufbx/fbx_parser.wasm certification/fbx_parser.second.wasm
+            sha256sum certification/fbx_parser.second.wasm | tee certification/second.sha256
+            cmp certification/fbx_parser.first.wasm certification/fbx_parser.second.wasm || status=$?
+            second_sha="$(sha256sum certification/fbx_parser.second.wasm | awk '{print $1}')"
+            test "$first_sha" = "$second_sha" || status=1
+            test "$(python3 -c 'import json; print(json.load(open("third_party/ufbx/provenance.json"))["wasmSha256"])')" = "$second_sha" || status=1
+          fi
+
+          run_test() {
+            echo "=== $* ==="
+            "$@"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then status="$rc"; fi
+          }
+
+          if [ "$status" -eq 0 ]; then
+            run_test node tests/fbx/test-mesh-topology-parser.mjs
+            run_test node tests/fbx/test-worker-geometry-byte-parity.mjs
+            run_test node tests/fbx/test-feature-v3-compatibility.mjs
+            run_test node tests/fbx/test-worker-byte-parity.mjs
+            run_test node tests/fbx/test-runtime-capability-isolation.mjs
+            run_test node tests/fbx/test-static-guards.mjs
+            run_test node tests/fbx/test-runtime-003-static-guards.mjs
+            run_test node tests/fbx/run-all.mjs
+          fi
+
+          if [ "$status" -eq 0 ]; then
+            echo '=== governed fixture reproducibility ==='
+            python3 scripts/fbx/generate-fixture.py || status=$?
+            python3 scripts/fbx/generate-family-fixture.py || status=$?
+            git diff --exit-code -- tests/fixtures/fbx || status=$?
+          fi
+
+          sha256sum third_party/ufbx/fbx_parser.wasm tests/fixtures/fbx/* > certification/final-artifact-sha256.txt 2>/dev/null || true
+          git status --short | tee certification/git-status.txt
+          git diff -- third_party/ufbx/provenance.json | tee certification/provenance.diff
+          echo "$status" | tee certification/status.txt
+          exit "$status"
+
+      - name: Upload certification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fbx-runtime-003-certification
+          path: certification/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Enforce certification result
+        if: steps.certification.outcome != 'success'
+        run: exit 1
