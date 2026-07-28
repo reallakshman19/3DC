@@ -6,6 +6,7 @@ const tests = [
   'test-fbx-staged-json-zone-export.mjs',
   'test-fbx-preview-zone-staged-run.mjs',
   'test-fbx-preview-zone-selector-static.mjs',
+  'test-zone-package-core.mjs',
   'test-benchmark-zone-membership.mjs',
   'test-source-graph-v2.mjs',
   'test-v1-compatibility.mjs',
