@@ -10,6 +10,7 @@ const tests = [
   'test-zone-package-contracts.mjs',
   'test-zone-package-support-evidence.mjs',
   'test-zone-package-host-authority.mjs',
+  'test-zone-package-diagnostic-ledger.mjs',
   'test-benchmark-zone-membership.mjs',
   'test-source-graph-v2.mjs',
   'test-v1-compatibility.mjs',

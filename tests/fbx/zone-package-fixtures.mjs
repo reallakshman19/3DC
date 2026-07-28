@@ -40,6 +40,52 @@ export function twoTrianglesGeometry(geometryId, occurrenceId, sourceObjectId) {
   };
 }
 
+// An open square tube: two four-vertex rings connected by four side quads,
+// no end caps. One shell, exactly two boundary loops (top and bottom rings).
+export function openTubeGeometry(geometryId, occurrenceId, sourceObjectId) {
+  return {
+    geometryId, occurrenceId, sourceObjectId,
+    controlPointsMm: [
+      0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0,
+      0, 0, 10, 10, 0, 10, 10, 10, 10, 0, 10, 10,
+    ],
+    polygonOffsets: [0, 4, 8, 12, 16],
+    polygonVertexIndices: [
+      0, 1, 5, 4,
+      1, 2, 6, 5,
+      2, 3, 7, 6,
+      3, 0, 4, 7,
+    ],
+  };
+}
+
+// Two disjoint closed tetrahedra: watertight, zero boundary edges, two
+// connected shells.
+export function twoTetrahedraGeometry(geometryId, occurrenceId, sourceObjectId) {
+  return {
+    geometryId, occurrenceId, sourceObjectId,
+    controlPointsMm: [
+      0, 0, 0, 10, 0, 0, 5, 10, 0, 5, 5, 10,
+      100, 0, 0, 110, 0, 0, 105, 10, 0, 105, 5, 10,
+    ],
+    polygonOffsets: [0, 3, 6, 9, 12, 15, 18, 21, 24],
+    polygonVertexIndices: [
+      0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3,
+      4, 5, 6, 4, 5, 7, 5, 6, 7, 6, 4, 7,
+    ],
+  };
+}
+
+// A single degenerate two-vertex "polygon": invalid topology.
+export function degenerateGeometry(geometryId, occurrenceId, sourceObjectId) {
+  return {
+    geometryId, occurrenceId, sourceObjectId,
+    controlPointsMm: [0, 0, 0, 10, 0, 0],
+    polygonOffsets: [0, 2],
+    polygonVertexIndices: [0, 1],
+  };
+}
+
 export function sourceIdentityFixture() {
   return { sha256: 'a'.repeat(64), byteLength: 1024, fbxVersion: 7500 };
 }
