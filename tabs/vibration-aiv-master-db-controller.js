@@ -1,7 +1,8 @@
-import { parseVibrationTableExchangeXlsx } from '../converters/vibration/exchange/parse.js';
 import { loadBundledAivMasterDatabase } from '../converters/vibration/aiv/aiv-master-db-bundled.js';
 import { resolveAivTablesFromMasterDb } from '../converters/vibration/aiv/aiv-master-db-resolver.js';
+import { parseVibrationTableExchangeXlsx } from '../converters/vibration/exchange/parse.js';
 import { createAivInputTable } from './vibration-aiv-input-model.js';
+import { touchAivInputRevision } from './vibration-aiv-state-revision.js';
 
 function error(code, message) {
   const value = new Error(message);
@@ -47,6 +48,30 @@ function filteredResolution(resolution, predicate) {
   const resolutions = resolution.resolutions.filter((item) => !predicate(item));
   return Object.freeze({ ...resolution, resolutions: Object.freeze(resolutions), resolvedFieldCount: resolutions.length });
 }
+function promoteDiscoveredAssessment(resolution, table, rowIndex) {
+  if (!resolution || table?.kind !== 'assessments') return resolution;
+  const idIndex = tableColumnIndex(table, 'Assessment Canonical ID');
+  const id = idIndex < 0 ? '' : String(table.rows?.[rowIndex]?.[idIndex] ?? '').trim();
+  const discovered = resolution.discoveredAssessmentCanonicalIds ?? [];
+  if (!id || !discovered.includes(id)) return resolution;
+  const retained = discovered.filter((item) => item !== id);
+  return Object.freeze({
+    ...resolution,
+    discoveredAssessmentCanonicalIds: Object.freeze(retained),
+    discoveredAssessmentCandidateCount: retained.length,
+  });
+}
+function tablesAfterDelete(resolution, tableKind, rowIndex) {
+  const table = resolution?.tables?.[tableKind];
+  if (!table) return resolution?.tables ?? {};
+  return Object.freeze({
+    ...resolution.tables,
+    [tableKind]: Object.freeze({
+      ...table,
+      rows: Object.freeze(table.rows.filter((_, index) => index !== rowIndex)),
+    }),
+  });
+}
 function shiftedAfterDelete(resolution, tableKind, rowIndex, deletedAssessmentId) {
   if (!resolution) return null;
   const resolutions = resolution.resolutions.flatMap((item) => {
@@ -62,6 +87,7 @@ function shiftedAfterDelete(resolution, tableKind, rowIndex, deletedAssessmentId
   const discovered = (resolution.discoveredAssessmentCanonicalIds ?? []).filter((id) => id !== deletedAssessmentId);
   return Object.freeze({
     ...resolution,
+    tables: tablesAfterDelete(resolution, tableKind, rowIndex),
     resolutions: Object.freeze(resolutions.map(Object.freeze)),
     unresolved: Object.freeze(unresolved.map(Object.freeze)),
     resolvedFieldCount: resolutions.length,
@@ -71,6 +97,8 @@ function shiftedAfterDelete(resolution, tableKind, rowIndex, deletedAssessmentId
 }
 
 export function createAivMasterDbController({ state, render, clearReadiness }) {
+  function invalidateMasterAcceptance() { state.masterAcceptance = null; }
+
   function clearResolution({ clearDerivedValues = false } = {}) {
     const resolution = state.masterResolution;
     if (clearDerivedValues && resolution) {
@@ -91,6 +119,7 @@ export function createAivMasterDbController({ state, render, clearReadiness }) {
       state.tables = next;
     }
     state.masterResolution = null;
+    invalidateMasterAcceptance();
   }
 
   function resolveCurrent({ silent = false } = {}) {
@@ -111,6 +140,8 @@ export function createAivMasterDbController({ state, render, clearReadiness }) {
       relationships: tableFromResolution(resolution.tables.relationships),
     };
     state.masterResolution = resolution;
+    invalidateMasterAcceptance();
+    touchAivInputRevision(state);
     clearReadiness();
     return true;
   }
@@ -127,6 +158,7 @@ export function createAivMasterDbController({ state, render, clearReadiness }) {
     } catch (value) {
       state.masterDb = null;
       state.masterResolution = null;
+      invalidateMasterAcceptance();
       state.masterLoadState = 'ERROR';
       state.masterLoadError = formatError(value);
     }
@@ -150,12 +182,14 @@ export function createAivMasterDbController({ state, render, clearReadiness }) {
     const table = state.tables?.[tableKind];
     const column = table?.header?.[columnIndex];
     if (!column || !state.masterResolution) return table;
+    state.masterResolution = promoteDiscoveredAssessment(state.masterResolution, table, rowIndex);
     const invalidatesRow = (tableKind === 'sources' && column === 'Source Canonical ID')
       || (tableKind === 'assessments' && ['Assessment Canonical ID', 'Assessment Type'].includes(column));
     if (!invalidatesRow) {
       state.masterResolution = filteredResolution(state.masterResolution, (item) => (
         item.tableKind === tableKind && item.rowIndex === rowIndex && item.column === column
       ));
+      invalidateMasterAcceptance();
       return table;
     }
     const rows = table.rows.map((row) => [...row]);
@@ -167,6 +201,7 @@ export function createAivMasterDbController({ state, render, clearReadiness }) {
     state.masterResolution = filteredResolution(state.masterResolution, (item) => (
       item.tableKind === tableKind && item.rowIndex === rowIndex
     ));
+    invalidateMasterAcceptance();
     return rebuildTable(table, rows);
   }
 
@@ -175,6 +210,7 @@ export function createAivMasterDbController({ state, render, clearReadiness }) {
     const idIndex = tableKind === 'assessments' ? tableColumnIndex(table, 'Assessment Canonical ID') : -1;
     const deletedAssessmentId = idIndex >= 0 ? String(table.rows?.[rowIndex]?.[idIndex] ?? '').trim() : '';
     state.masterResolution = shiftedAfterDelete(state.masterResolution, tableKind, rowIndex, deletedAssessmentId);
+    invalidateMasterAcceptance();
   }
 
   return Object.freeze({ loadBundled, apply, clearResolution, prepareUserEdit, noteRowDeleted });
