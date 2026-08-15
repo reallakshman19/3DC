@@ -1,4 +1,12 @@
 import { calculateSbcType3FromUserEngineeringData } from '../converters/vibration/sbc/type3-user-data.js';
+import {
+  createSbcMasterAssistedUiState,
+  handleSbcMasterAssistedChange,
+  handleSbcMasterAssistedClick,
+  invalidateSbcMasterAssistedScope,
+  openSbcMasterAssistedScope,
+  setSbcMasterAssistedMode,
+} from './vibration-integrity-sbc-master-assisted-controller.js';
 import { renderSbcType3UserInputPanel } from './vibration-integrity-sbc-type3-view.js';
 import {
   addSbcT3UserEngineeringDataRows,
@@ -53,6 +61,7 @@ export function createVibrationUserDataUiState() {
     userEngineeringData: createVibrationUserEngineeringDataTable(),
     sbcType3ScopeId: '',
     sbcType3Result: null,
+    ...createSbcMasterAssistedUiState(),
   };
 }
 
@@ -61,30 +70,40 @@ export function renderVibrationIntegrityWithUserData(state) {
   return injectWorkspaceTabs(renderVibrationIntegrityHtml(state), workspaceTabs('screening'));
 }
 
-function updateTable(state, table, render) {
+function updateTable(state, table, render, affectedScope = state.sbcType3ScopeId) {
   state.userEngineeringData = table;
+  invalidateSbcMasterAssistedScope(state, affectedScope);
   state.sbcType3Result = null;
   state.error = null;
   render();
 }
 
-function addType3Template(state, hasMass, render) {
+function requireScope(state) {
   const scopeId = String(state.sbcType3ScopeId ?? '').trim();
-  if (!scopeId) {
-    state.error = 'Enter an SBC scope / assessment ID before adding Type-3 input rows.';
+  if (!scopeId) throw new Error('Enter an SBC scope / assessment ID first.');
+  return scopeId;
+}
+
+function addType3Template(state, hasMass, render) {
+  try {
+    const scopeId = requireScope(state);
+    setSbcMasterAssistedMode(state, scopeId, false);
+    updateTable(state, addSbcType3UserEngineeringDataRows(
+      state.userEngineeringData, scopeId, hasMass,
+    ), render, scopeId);
+  } catch (error) {
+    state.error = String(error?.message || error);
     render();
-    return;
   }
-  updateTable(state, addSbcType3UserEngineeringDataRows(
-    state.userEngineeringData, scopeId, hasMass,
-  ), render);
 }
 
 function evaluateType3(state, render) {
   try {
+    const scopeId = requireScope(state);
+    setSbcMasterAssistedMode(state, scopeId, false);
     state.sbcType3Result = calculateSbcType3FromUserEngineeringData({
       userRows: vibrationUserEngineeringDataResolverRows(state.userEngineeringData),
-      scopeId: state.sbcType3ScopeId,
+      scopeId,
     });
     state.error = null;
   } catch (error) {
@@ -96,8 +115,7 @@ function evaluateType3(state, render) {
 
 function openFacilitySbcInputs(state, scopeId, render) {
   state.workspaceTab = 'user-data';
-  state.sbcType3ScopeId = scopeId;
-  state.sbcType3Result = null;
+  openSbcMasterAssistedScope(state, scopeId);
   state.error = null;
   render();
 }
@@ -114,6 +132,7 @@ export function handleVibrationUserDataClick(state, event, render) {
     render();
     return true;
   }
+  if (handleSbcMasterAssistedClick(state, event, render)) return true;
   const type3Template = event.target.closest('[data-vi-sbc-type3-template]')?.dataset.viSbcType3Template;
   if (type3Template) {
     addType3Template(state, type3Template === 'mass', render);
@@ -133,28 +152,30 @@ export function handleVibrationUserDataClick(state, event, render) {
   }
   const deleteButton = event.target.closest('[data-vi-user-data-delete]');
   if (!deleteButton) return false;
+  const rowIndex = Number(deleteButton.dataset.viUserDataDelete);
+  const affectedScope = state.userEngineeringData.rows[rowIndex]?.scopeId ?? state.sbcType3ScopeId;
   updateTable(state, deleteVibrationUserEngineeringDataRow(
-    state.userEngineeringData,
-    Number(deleteButton.dataset.viUserDataDelete),
-  ), render);
+    state.userEngineeringData, rowIndex,
+  ), render, affectedScope);
   return true;
 }
 
 export function handleVibrationUserDataChange(state, event, render) {
+  if (handleSbcMasterAssistedChange(state, event, render)) return true;
   if (event.target.matches('[data-vi-sbc-type3-scope]')) {
-    state.sbcType3ScopeId = event.target.value;
-    state.sbcType3Result = null;
+    const scopeId = event.target.value;
+    state.sbcType3ScopeId = scopeId;
+    state.sbcType3Result = state.sbcFacilityCandidateResults?.[scopeId] ?? null;
     state.error = null;
     render();
     return true;
   }
   const columnKey = event.target.dataset.viUserDataCell;
   if (!columnKey) return false;
+  const rowIndex = Number(event.target.dataset.viUserDataRow);
+  const affectedScope = state.userEngineeringData.rows[rowIndex]?.scopeId ?? state.sbcType3ScopeId;
   updateTable(state, updateVibrationUserEngineeringDataCell(
-    state.userEngineeringData,
-    Number(event.target.dataset.viUserDataRow),
-    columnKey,
-    event.target.value,
-  ), render);
+    state.userEngineeringData, rowIndex, columnKey, event.target.value,
+  ), render, affectedScope);
   return true;
 }
