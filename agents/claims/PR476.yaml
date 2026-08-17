@@ -1,0 +1,21 @@
+schema: AgentClaim.v1
+pr_or_wip: PR476
+claim_state: ACTIVE
+files:
+  exact:
+    - .agents/AGENTS.md
+    - agents/MASTER_INDEX.md
+  prefixes:
+    - agents/protocol/
+    - agents/templates/
+    - agents/status/
+    - agents/claims/
+authority_domains:
+  - AGENT_EXECUTION_PROTOCOL
+claim_modes:
+  - COORDINATED
+prohibited_overlap:
+  - production converter/calculation logic
+  - .github/workflows/
+last_verified_head: 2e3692133482877ff31716089ee4ab917216dafb
+note: Technical scope is complete; claim remains active while PR is open to warn concurrent governance edits.
