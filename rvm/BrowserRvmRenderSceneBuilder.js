@@ -83,6 +83,10 @@ export function buildBrowserRvmRenderSceneFromInstructions(instructions = [], op
     nativeFacetGroupPrimaryCount: 0,
     nativeFacetGroupPolygonCount: 0,
     nativeFacetGroupTriangleCount: 0,
+    nativeFacetGroupHoleRenderedCount: 0,
+    nativeFacetGroupHoleSkippedCount: 0,
+    nativeFacetGroupRejectedPolygonCount: 0,
+    nativeFacetGroupRejectionReasons: {},
     renderOptions: publicRenderOptions(renderOptions),
     performance: emptyPerformanceDiagnostics(),
     bounds: emptySceneBounds()
@@ -114,6 +118,10 @@ export function buildBrowserRvmRenderSceneFromInstructions(instructions = [], op
       diagnostics.nativeFacetGroupPrimaryCount += 1;
       diagnostics.nativeFacetGroupPolygonCount += Number(mesh.userData.browserRvmNativeFacetGroupPolygonCount || 0);
       diagnostics.nativeFacetGroupTriangleCount += Number(mesh.userData.browserRvmNativeFacetGroupTriangleCount || 0);
+      diagnostics.nativeFacetGroupHoleRenderedCount += Number(mesh.userData.browserRvmNativeFacetGroupContourHoleRenderedCount || 0);
+      diagnostics.nativeFacetGroupHoleSkippedCount += Number(mesh.userData.browserRvmNativeFacetGroupContourHoleSkippedCount || 0);
+      diagnostics.nativeFacetGroupRejectedPolygonCount += Number(mesh.userData.browserRvmNativeFacetGroupRejectedPolygonCount || 0);
+      for(const [reason,n] of Object.entries(mesh.userData.browserRvmNativeFacetGroupRejectionReasons||{}))diagnostics.nativeFacetGroupRejectionReasons[reason]=(diagnostics.nativeFacetGroupRejectionReasons[reason]||0)+n;
     }
     if (instruction.att?.enriched) diagnostics.attCounts.enriched += 1;
     else diagnostics.attCounts.plain += 1;

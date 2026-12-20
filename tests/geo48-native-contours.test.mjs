@@ -1,0 +1,15 @@
+// Independent actual Huldra native input only: node tests/geo48-native-contours.test.mjs /path/to/native.rvm
+import fs from 'node:fs';import assert from 'node:assert/strict';
+import {parseRvmArrayBuffer} from '../rvm/BrowserRvmHierarchyTransformParser.js';
+import {collectBrowserRvmRenderInstructions} from '../rvm/BrowserRvmRenderContractAdapter.js';
+import {triangulateNativeFacetPolygon} from '../rvm/BrowserRvmFacetContourTriangulation.js';
+const buf=fs.readFileSync(process.argv[2]),parsed=await parseRvmArrayBuffer(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.byteLength),{fileName:'native.rvm'});
+const c=collectBrowserRvmRenderInstructions(parsed.hierarchy),ins=c.instructions||c;
+const facets=ins.filter(x=>String(x.attributes.RVM_PRIMITIVE_CODE)==='11').map(x=>({owner:x.attributes.RVM_OWNER_NAME,params:JSON.parse(x.attributes.RVM_NATIVE_PRIMITIVE_PARAMS)}));
+const cross=(u,v)=>[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],sub=(a,b)=>a.map((x,i)=>x-b[i]),norm=a=>Math.hypot(...a);
+const shapeArea=(pts)=>norm(pts.reduce((a,v,i)=>a.map((n,j)=>n+cross(sub(v,pts[0]),sub(pts[(i+1)%pts.length],pts[0]))[j]),[0,0,0]))/2;
+const pts=v=>Array.from({length:v.length/3},(_,i)=>v.slice(i*3,i*3+3));let poly=0,holes=0,reject=0,triangles=0,maxRel=0;const results=[],holeCases=[];
+for(const {owner,params} of facets)for(const p of params.polygons){poly++;const t=triangulateNativeFacetPolygon(p);if(!t.valid){reject++;results.push({owner,reason:t.reason});continue;}const v=pts(t.positions),expected=shapeArea(pts(p.contours[0].vertices))-p.contours.slice(1).reduce((a,c)=>a+shapeArea(pts(c.vertices)),0);let got=0;for(let i=0;i<t.indices.length;i+=3){const [a,b,c]=t.indices.slice(i,i+3).map(i=>v[i]);got+=norm(cross(sub(b,a),sub(c,a)))/2;}const rel=Math.abs(got-expected)/expected;maxRel=Math.max(maxRel,rel);triangles+=t.indices.length/3;holes+=t.holes;if(t.holes){results.push({owner,holes:t.holes,expected,got,relative:rel,passed:rel<1e-5});holeCases.push(p);}}
+const negative=[];const base=holeCases[0];
+for(const [name,modify] of [['nonfinite',p=>p.contours[0].vertices[0]=NaN],['hole outside',p=>{for(let i=0;i<p.contours[1].vertices.length;i+=3)p.contours[1].vertices[i]+=100000;}],['nonplanar',p=>{const v=pts(p.contours[0].vertices),n=v.reduce((a,q,i)=>a.map((x,k)=>x+cross(sub(q,v[0]),sub(v[(i+1)%v.length],v[0]))[k]),[0,0,0]),k=n.map(Math.abs).indexOf(Math.max(...n.map(Math.abs)));p.contours[0].vertices[k]+=100000;}],['duplicate hole',p=>p.contours.push(structuredClone(p.contours[1]))],['degenerate loop',p=>p.contours[1].vertices=p.contours[1].vertices.slice(0,6)]]){const p=structuredClone(base);modify(p);const r=triangulateNativeFacetPolygon(p);negative.push({name,passed:!r.valid,reason:r.reason});}
+const data={facetGroups:facets.length,polygons:poly,holes,reject,triangles,maxRel,holeResults:results,negative};assert.equal(reject,0);assert.equal(facets.length,334);assert.equal(poly,3209);assert.equal(holes,18);assert.ok(maxRel<1e-5);assert.ok(negative.every(x=>x.passed));console.log(JSON.stringify({facetGroups:facets.length,polygons:poly,holes,reject,triangles,maxRel,negative},null,2));
