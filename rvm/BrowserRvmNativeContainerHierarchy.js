@@ -40,7 +40,7 @@ export function buildNativeRvmContainerHierarchy(patchedHierarchy = [], arrayBuf
 
     if (tag === 'CNTB' || tag === 'MODL') {
       const recordStrings = scanPrintableStringsInRange(new Uint8Array(arrayBuffer), offset + 32, Math.min(safeEnd, offset + 32 + CONTAINER_NAME_MAX_SCAN_BYTES));
-      const name = bestContainerName(recordStrings) || `${tag}@${offset}`;
+      const name = (tag==='CNTB'?readCountedContainerName(view,offset,safeEnd):'') || bestContainerName(recordStrings) || `${tag}@${offset}`;
       if (name !== `${tag}@${offset}`) recoveredNameCount += 1;
       if (tag === 'CNTB') {
         const branch = makeContainerNode(name, stack, offset, code);
@@ -371,4 +371,14 @@ function unionBounds(a, b) {
 function fixed(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n.toFixed(6) : '0.000000';
+}
+
+// Decode the native counted CNTB name, rather than classifying it by catalog words.
+function readCountedContainerName(view,offset,end){
+ const start=offset+32;if(start>end)return '';
+ const words=view.getUint32(offset+28,false),size=words*4;
+ if(!words||start+size+16>end)return '';
+ const bytes=new Uint8Array(view.buffer,view.byteOffset+start,size),zero=bytes.indexOf(0);
+ if(zero<1||bytes.subarray(zero).some(b=>b!==0))return '';
+ return new TextDecoder().decode(bytes.subarray(0,zero));
 }

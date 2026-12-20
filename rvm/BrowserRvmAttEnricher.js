@@ -47,10 +47,16 @@ function cloneAndEnrichNode(node, ctx) {
   const ownerName = ownerNameForNode(node, attrs);
   const attAttrs = ctx.attAvailable ? matchBrowserRvmAttAttributes(ctx.parsedAtt, ownerName) : {};
   const attKeys = Object.keys(attAttrs);
+  // A CADC sidecar is the source of ATT namespace authority. For generated
+  // review IDs do not retain guessed/previously scanned metadata on a wrong
+  // occurrence when the matching owner or property is absent.
+  if(ctx.attAvailable&&/^G_[0-9a-f]{32}$/i.test(ownerName)){
+    for(const key of Object.keys(attrs))if(key.startsWith('ATT_')&&!Object.hasOwn(attAttrs,key))delete attrs[key];
+  }
 
   if (attKeys.length) {
     for (const [key, value] of Object.entries(attAttrs)) {
-      if (attrs[key] == null || attrs[key] === '') attrs[key] = value;
+      attrs[key] = value;
     }
     attrs.RVM_BROWSER_ATT_ENRICHED = 'true';
     attrs.RVM_BROWSER_ATT_ENRICHER_SCHEMA = BROWSER_RVM_ATT_ENRICHER_SCHEMA;
@@ -69,6 +75,7 @@ function cloneAndEnrichNode(node, ctx) {
 function ownerNameForNode(node, attrs) {
   const owner = String(attrs.RVM_OWNER_NAME || attrs.RVM_OWNER_PATH || '').trim();
   if (owner) return owner;
+  if(attrs.RVM_RECORD_TAG==='CNTB'&&node?.name)return String(node.name).trim();
   const branchPath = String(attrs.RVM_BROWSER_BRANCH_PATH || '').trim();
   if (branchPath) return branchPath;
   return String(node?.name || attrs.NAME || '').trim();

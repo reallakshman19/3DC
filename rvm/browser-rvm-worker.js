@@ -143,7 +143,7 @@ function compactAttributes(attrs = {}) {
   let copied = 0;
   for (const [key, value] of Object.entries(attrs || {})) {
     if (value == null || value === '') continue;
-    if (!KEEP_ATTRIBUTE_NAMES.has(key) && copied >= 34) continue;
+    if (!KEEP_ATTRIBUTE_NAMES.has(key) && !key.startsWith('ATT_') && copied >= 34) continue;
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       out[key] = String(value);
       copied += 1;
@@ -156,7 +156,7 @@ function compactAttAttributes(attrs = {}) {
   const out = {};
   let copied = 0;
   for (const [key, value] of Object.entries(attrs || {})) {
-    if (value == null || value === '' || copied >= 24) continue;
+    if (value == null || value === '' || (!key.startsWith('ATT_') && copied >= 24)) continue;
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       out[key] = String(value);
       copied += 1;
