@@ -24,7 +24,12 @@ export function buildNativeFacetGroupObject(instruction = {}, material = null, c
   const native = nativeFacetGroupSpecForInstruction(instruction);
   if (!native) return null;
 
-  const smartCivilPolicy = classifySmartCivilFacetInstruction(instruction, native);
+  // Explicit occurrence/body identity and physical-role authority take
+  // precedence over the civil-name heuristic for fully decoded triangles.
+  const attrs={...instruction.attAttributes,...instruction.attributes};
+  const explicitPhysical=attrs.ATT_SOURCE_UID&&attrs.ATT_BODY_ID&&attrs.ATT_GEOMETRY_REF&&attrs.ATT_BODY_ROLE==='physical'&&
+    native.params.polygons.every(p=>p.contours?.length===1&&p.contours[0].vertices?.length===9);
+  const smartCivilPolicy = explicitPhysical?null:classifySmartCivilFacetInstruction(instruction,native);
   if (smartCivilPolicy?.deferNativeTessellation) {
     const proxy = buildSmartCivilFacetProxyObject(instruction, native, smartCivilPolicy, material, context);
     if (proxy) {

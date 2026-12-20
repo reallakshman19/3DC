@@ -6,10 +6,6 @@ import {
 
 export const BROWSER_RVM_TRANSFORM_PARSER_SCHEMA = 'browser-rvm-transform-parser/v5-primitive-capability';
 
-const MAX_FACET_GROUP_POLYGONS = 400;
-const MAX_FACET_GROUP_CONTOURS = 96;
-const MAX_FACET_CONTOUR_VERTICES = 4096;
-const MAX_FACET_GROUP_VERTICES = 16000;
 
 const PRIMITIVE_KIND_NAMES = Object.freeze({
   1: 'Pyramid',
@@ -127,7 +123,7 @@ function patchHierarchyWithWorldTransforms(roots, arrayBuffer) {
             RVM_LOCAL_BBOX: JSON.stringify(roundArray(geom.localBbox)),
             RVM_LEGACY_UNTRANSFORMED_BBOX: JSON.stringify(roundArray(geom.legacyBbox)),
             RVM_TRANSFORM_MATRIX: JSON.stringify(roundArray(geom.matrix3x3)),
-            RVM_TRANSFORM_3X4: JSON.stringify(roundArray(geom.matrix3x4)),
+            RVM_TRANSFORM_3X4: JSON.stringify(geom.matrix3x4),
             RVM_TRANSFORM_ORIGIN: JSON.stringify(roundVec(geom.origin)),
             RVM_TRANSFORM_COLUMN_SCALES: JSON.stringify(roundArray(geom.columnScales)),
             RVM_TRANSFORM_LAYOUT: 'cpp-mat3x4-column-major-3x4',
@@ -329,11 +325,12 @@ function decodeFacetGroupParams(view, offset, end) {
     if (p + 4 > end) throw new Error('facet-stream-eof-float');
     const value = view.getFloat32(p, false);
     p += 4;
-    return Number.isFinite(value) ? value : 0;
+    if (!Number.isFinite(value)) throw Error("Non-finite facet coordinate/normal");
+    return value;
   };
   try {
     const polygonCount = readUint();
-    if (!Number.isFinite(polygonCount) || polygonCount < 1 || polygonCount > MAX_FACET_GROUP_POLYGONS) {
+    if (!Number.isFinite(polygonCount) || polygonCount < 1 || polygonCount > Math.floor((end-p)/80)) {
       return { decoded: false, facetGroup: true, reason: 'facet-polygon-count-cap', polygonCount };
     }
     const polygons = [];
@@ -341,30 +338,28 @@ function decodeFacetGroupParams(view, offset, end) {
     let vertexCount = 0;
     for (let pi = 0; pi < polygonCount; pi += 1) {
       const contoursN = readUint();
-      if (!Number.isFinite(contoursN) || contoursN < 1 || contoursN > MAX_FACET_CONTOURS) {
+      if (!Number.isFinite(contoursN) || contoursN < 1 || contoursN > Math.floor((end-p)/76)) {
         return { decoded: false, facetGroup: true, reason: 'facet-contour-count-cap', polygonCount, contourCount };
       }
       contourCount += contoursN;
       const contours = [];
       for (let ci = 0; ci < contoursN; ci += 1) {
         const verticesN = readUint();
-        if (!Number.isFinite(verticesN) || verticesN < 3 || verticesN > MAX_FACET_CONTOUR_VERTICES) {
+        if (!Number.isFinite(verticesN) || verticesN < 3 || verticesN > Math.floor((end-p)/24)) {
           return { decoded: false, facetGroup: true, reason: 'facet-contour-vertex-count-cap', polygonCount, contourCount, vertexCount };
-        }
-        if (vertexCount + verticesN > MAX_FACET_GROUP_VERTICES) {
-          return { decoded: false, facetGroup: true, reason: 'facet-total-vertex-count-cap', polygonCount, contourCount, vertexCount };
         }
         const vertices = [];
         const normals = [];
         for (let vi = 0; vi < verticesN; vi += 1) {
-          vertices.push(roundNumber(readFloat()), roundNumber(readFloat()), roundNumber(readFloat()));
-          normals.push(roundNumber(readFloat()), roundNumber(readFloat()), roundNumber(readFloat()));
+          vertices.push(readFloat(), readFloat(), readFloat());
+          normals.push(readFloat(), readFloat(), readFloat());
         }
         vertexCount += verticesN;
         contours.push({ vertexCount: verticesN, vertices, normals });
       }
       polygons.push({ contourCount: contours.length, contours });
     }
+    if(p!==end)throw Error("Unexpected trailing facet bytes");
     return {
       decoded: true,
       facetGroup: true,

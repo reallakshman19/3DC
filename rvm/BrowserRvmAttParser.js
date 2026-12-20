@@ -1,7 +1,5 @@
 export const BROWSER_RVM_ATT_PARSER_SCHEMA = 'browser-rvm-att-parser/v1';
 
-const MAX_ATT_LINES = 20000;
-const MAX_ATTRS_PER_OWNER = 400;
 
 export function parseBrowserRvmAttText(text = '') {
   const src = String(text || '');
@@ -21,14 +19,19 @@ export function parseBrowserRvmAttText(text = '') {
   if (!src.trim()) return result;
 
   let currentOwner = null;
+  const nestedOwners=[];
   const ownerByKey = new Map();
-  const lines = src.split(/\r?\n/g).slice(0, MAX_ATT_LINES);
+  const lines = src.split(/\r?\n/g);
   result.diagnostics.lineCount = lines.length;
 
   for (const rawLine of lines) {
     const line = stripAttComment(rawLine).trim();
+    if(/^CADC_Attributes_File\b/i.test(line))continue;
     if (!line) continue;
 
+    const nested=line.match(/^NEW\s+(.+)$/i);
+    if(nested){nestedOwners.push(currentOwner);currentOwner=ensureOwner(result,ownerByKey,nested[1]);continue;}
+    if(/^END$/i.test(line)&&nestedOwners.length){currentOwner=nestedOwners.pop();continue;}
     const header = parseOwnerHeader(line);
     if (header) {
       currentOwner = ensureOwner(result, ownerByKey, header);
@@ -121,19 +124,19 @@ function ensureOwner(result, ownerByKey, ownerName) {
 function parseOwnerHeader(line) {
   const bracket = line.match(/^\s*\[\s*(?:OWNER|OBJECT|RVM|COMPONENT)?\s*:?\s*([^\]]{2,260})\]\s*$/i);
   if (bracket) return bracket[1];
-  const owner = line.match(/^\s*(?:OWNER|OBJECT|COMPONENT|RVM_OBJECT)\s*(?:=|:)\s*(.{2,260})\s*$/i);
+  const owner = line.match(/^\s*(?:OWNER|OBJECT|COMPONENT|RVM_OBJECT)\s*(?::=|=|:)\s*(.{2,260})\s*$/i);
   if (owner) return owner[1];
   return null;
 }
 
 function parseInlineOwnerAttribute(line) {
-  const match = line.match(/^\s*(?:OWNER|OBJECT|COMPONENT)\s+(.{2,220}?)\s*(?:\||;)\s*([A-Za-z_][\w .-]{0,80})\s*(?:=|:)\s*(.{0,500})\s*$/i);
+  const match = line.match(/^\s*(?:OWNER|OBJECT|COMPONENT)\s+(.{2,220}?)\s*(?:\||;)\s*([A-Za-z_][\w .-]{0,80})\s*(?::=|=|:)\s*(.*)\s*$/i);
   if (!match) return null;
   return { owner: match[1], key: match[2], value: match[3] };
 }
 
 function parseLooseNamedOwner(line) {
-  const match = line.match(/^\s*([^=:\|;]{3,180}?(?:\bof\b[^=:\|;]{2,180})?)\s*(?:\||;)\s*([A-Za-z_][\w .-]{0,80})\s*(?:=|:)\s*(.{0,500})\s*$/i);
+  const match = line.match(/^\s*([^=:\|;]{3,180}?(?:\bof\b[^=:\|;]{2,180})?)\s*(?:\||;)\s*([A-Za-z_][\w .-]{0,80})\s*(?::=|=|:)\s*(.*)\s*$/i);
   if (!match) return null;
   const owner = match[1].trim();
   if (!/\b(PIPE|BRANCH|ZONE|EQUIPMENT|GASKET|FLANGE|VALVE|SUPPORT|STRUCTURE|NOZZLE|INSTRUMENT|RTORUS|TORUS)\b/i.test(owner)) return null;
@@ -141,13 +144,13 @@ function parseLooseNamedOwner(line) {
 }
 
 function parseAttributeLine(line) {
-  const match = line.match(/^\s*([A-Za-z_][\w .-]{0,80})\s*(?:=|:)\s*(.{0,500})\s*$/);
+  const match = line.match(/^\s*([A-Za-z_][\w .-]{0,80})\s*(?::=|=|:)\s*(.*)\s*$/);
   if (!match) return null;
   return { key: match[1], value: match[2] };
 }
 
 function addAttribute(target, key, value) {
-  if (!target || Object.keys(target).length >= MAX_ATTRS_PER_OWNER) return;
+  if (!target) return;
   const name = canonicalAttributeName(key);
   if (!name) return;
   const cleanValue = String(value ?? '').replace(/^['\"]|['\"]$/g, '').trim();
@@ -182,6 +185,7 @@ function canonicalOwnerKey(value) {
 function ownerMatchScore(query, candidate) {
   if (!query || !candidate) return 0;
   if (query === candidate) return 1;
+  if(/^G_[0-9A-F]{32}$/.test(query)||/^G_[0-9A-F]{32}$/.test(candidate))return 0;
   if (query.includes(candidate) || candidate.includes(query)) return 0.9;
   const q = new Set(query.split(/[\s/]+/).filter(Boolean));
   const c = new Set(candidate.split(/[\s/]+/).filter(Boolean));
@@ -201,5 +205,12 @@ function prefixAttAttributes(attrs, prefix) {
 }
 
 function stripAttComment(line) {
-  return String(line || '').replace(/\s*(?:#|\/\/).*$/, '');
+  // Preserve URLs and hash/comment symbols inside quoted CADC values.
+  const text=String(line||'');let quote=null;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];if(quote){if(ch===quote){if(text[i+1]===quote)i++;else quote=null;}continue;}
+    if(ch==="'"||ch==='"'){quote=ch;continue;}
+    if((ch==='#'||(ch==='/'&&text[i+1]==='/'))&&(i===0||/\s/.test(text[i-1])))return text.slice(0,i);
+  }
+  return text;
 }
