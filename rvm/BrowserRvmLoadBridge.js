@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {configureNativeCurveSegments,normalizeNativeCurveSegments} from './BrowserRvmNativeCurveSettings.js';
 import { parseRvmArrayBuffer } from './BrowserRvmHierarchyTransformParser.js?v=20260620-rvm-scale-safe-1';
 import { enrichBrowserRvmHierarchyWithAtt } from './BrowserRvmAttEnricher.js';
 import { collectBrowserRvmRenderInstructions } from './BrowserRvmRenderContractAdapter.js';
@@ -25,7 +26,7 @@ export async function loadRvmFileInBrowser(file, viewer, options = {}) {
   const runId = `rvm-load-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const perf = createStageTimer(runId);
   const watchdog = createEventLoopWatchdog({ thresholdMs: 100, intervalMs: 50 });
-  const renderBudget = normalizeRenderBudget(options);
+  const renderBudget = normalizeRenderBudget({...options,nativeCurveSegments:configureNativeCurveSegments(statusEl,options.nativeCurveSegments??options.renderOptions?.nativeCurveSegments)});
   const signal = options.signal || null;
   let activeScene = null;
 
@@ -109,6 +110,10 @@ export async function loadRvmFileInBrowser(file, viewer, options = {}) {
       browserRvmCompactInstructionTransfer: true,
       browserRvmNativeFacetGroupPrimaryRenderer: true,
       browserRvmNativeFacetGroupPrimaryCount: renderResult?.diagnostics?.nativeFacetGroupPrimaryCount || 0,
+      browserRvmNativeAnalyticPrimaryCount:renderResult?.diagnostics?.nativeAnalyticPrimaryCount||0,
+      browserRvmNativeLineCount:renderResult?.diagnostics?.nativeLineCount||0,
+      browserRvmNativeFacetGroupHoleRenderedCount:renderResult?.diagnostics?.nativeFacetGroupHoleRenderedCount||0,
+      browserRvmNativeFacetGroupRejectedPolygonCount:renderResult?.diagnostics?.nativeFacetGroupRejectedPolygonCount||0,
       browserRvmNativeFacetGroupPrimaryPolygonCount: renderResult?.diagnostics?.nativeFacetGroupPolygonCount || 0,
       browserRvmNativeFacetGroupPrimaryTriangleCount: renderResult?.diagnostics?.nativeFacetGroupTriangleCount || 0,
       browserRvmProgressiveRenderEnabled: true,
@@ -342,6 +347,8 @@ async function buildProgressiveBrowserRvmRenderSceneFromInstructions(instruction
     renderQualityCounts: {},
     skippedReasons: filterDiagnostics?.skippedReasons ? { ...filterDiagnostics.skippedReasons } : {},
     attCounts: { enriched: 0, plain: 0 },
+    nativeAnalyticPrimaryCount: 0, nativeLineCount: 0, nativeAnalyticCounts: {},
+    nativeFacetGroupHoleRenderedCount: 0, nativeFacetGroupHoleSkippedCount: 0, nativeFacetGroupRejectedPolygonCount: 0, nativeFacetGroupRejectionReasons: {},
     nativeFacetGroupPrimaryCount: 0,
     nativeFacetGroupPolygonCount: 0,
     nativeFacetGroupTriangleCount: 0,
@@ -377,10 +384,15 @@ async function buildProgressiveBrowserRvmRenderSceneFromInstructions(instruction
         bump(diagnostics.primitiveCounts, rawPrimitive || 'UNKNOWN');
         bump(diagnostics.effectivePrimitiveCounts, effectivePrimitive || rawPrimitive || 'UNKNOWN');
         bump(diagnostics.renderQualityCounts, renderQuality);
+        if(mesh.userData?.browserRvmNativeAnalyticPrimary){diagnostics.nativeAnalyticPrimaryCount++;bump(diagnostics.nativeAnalyticCounts,String(mesh.userData.browserRvmNativePrimitiveCode));if(mesh.userData.browserRvmNativePrimitiveCode===10)diagnostics.nativeLineCount++;}
         if (mesh.userData?.browserRvmNativeFacetGroupPrimary) {
           diagnostics.nativeFacetGroupPrimaryCount += 1;
           diagnostics.nativeFacetGroupPolygonCount += Number(mesh.userData.browserRvmNativeFacetGroupPolygonCount || 0);
           diagnostics.nativeFacetGroupTriangleCount += Number(mesh.userData.browserRvmNativeFacetGroupTriangleCount || 0);
+          diagnostics.nativeFacetGroupHoleRenderedCount+=Number(mesh.userData.browserRvmNativeFacetGroupContourHoleRenderedCount||0);
+          diagnostics.nativeFacetGroupHoleSkippedCount+=Number(mesh.userData.browserRvmNativeFacetGroupContourHoleSkippedCount||0);
+          diagnostics.nativeFacetGroupRejectedPolygonCount+=Number(mesh.userData.browserRvmNativeFacetGroupRejectedPolygonCount||0);
+          for(const [reason,n] of Object.entries(mesh.userData.browserRvmNativeFacetGroupRejectionReasons||{}))diagnostics.nativeFacetGroupRejectionReasons[reason]=(diagnostics.nativeFacetGroupRejectionReasons[reason]||0)+n;
         }
         if (instruction?.att?.enriched) diagnostics.attCounts.enriched += 1;
         else diagnostics.attCounts.plain += 1;
@@ -407,7 +419,9 @@ async function buildProgressiveBrowserRvmRenderSceneFromInstructions(instruction
   }
 
   diagnostics.performance = progressivePerformanceDiagnosticsFor(context, diagnostics, group, renderOptions);
-  diagnostics.bounds = boundsToSceneBounds(bounds);
+  diagnostics.declaredSourceBounds=boundsToSceneBounds(bounds);
+  const sceneBox=new THREE.Box3().setFromObject(group),v=sceneBox.getSize(new THREE.Vector3()),center=sceneBox.getCenter(new THREE.Vector3());
+  diagnostics.bounds=sceneBox.isEmpty()?diagnostics.declaredSourceBounds:{hasBounds:true,min:sceneBox.min,max:sceneBox.max,center,size:v,radius:v.length()/2};
   group.userData.diagnostics = diagnostics;
   group.userData.bounds = diagnostics.bounds;
   group.userData.performance = diagnostics.performance;
@@ -452,9 +466,9 @@ function flattenHierarchyForManifest(roots = [], limit = MANIFEST_NODE_LIMIT) {
 }
 
 function compactAttributes(attrs = {}) { const keep = ['TYPE', 'NAME', 'RVM_PRIMITIVE_KIND', 'RVM_OWNER_NAME', 'RVM_BROWSER_RENDER_PRIMITIVE', 'RVM_BROWSER_RENDER_SOURCE', 'RVM_BROWSER_ATT_ENRICHED', 'RVM_BROWSER_ATT_ATTRIBUTE_COUNT', 'RVM_BROWSER_SCALE_SAFE_CONTRACT']; const out = {}; for (const key of keep) if (attrs?.[key] !== undefined && attrs?.[key] !== null && attrs?.[key] !== '') out[key] = String(attrs[key]); return out; }
-function normalizeRenderBudget(options = {}) { const renderOptions = options.renderOptions || {}; return { maxRenderableObjects: positiveInteger(options.maxRenderableObjects ?? renderOptions.maxRenderableObjects, DEFAULT_RENDER_BUDGET.maxRenderableObjects), batchSize: positiveInteger(options.batchSize ?? renderOptions.batchSize, DEFAULT_RENDER_BUDGET.batchSize), timeSliceMs: positiveNumber(options.timeSliceMs ?? renderOptions.timeSliceMs, DEFAULT_RENDER_BUDGET.timeSliceMs), hideOversizedNonPiping: options.hideOversizedNonPiping ?? renderOptions.hideOversizedNonPiping ?? DEFAULT_RENDER_BUDGET.hideOversizedNonPiping }; }
+function normalizeRenderBudget(options = {}) { const renderOptions = options.renderOptions || {}; return { nativeCurveSegments:normalizeNativeCurveSegments(options.nativeCurveSegments??renderOptions.nativeCurveSegments),maxRenderableObjects: positiveInteger(options.maxRenderableObjects ?? renderOptions.maxRenderableObjects, DEFAULT_RENDER_BUDGET.maxRenderableObjects), batchSize: positiveInteger(options.batchSize ?? renderOptions.batchSize, DEFAULT_RENDER_BUDGET.batchSize), timeSliceMs: positiveNumber(options.timeSliceMs ?? renderOptions.timeSliceMs, DEFAULT_RENDER_BUDGET.timeSliceMs), hideOversizedNonPiping: options.hideOversizedNonPiping ?? renderOptions.hideOversizedNonPiping ?? DEFAULT_RENDER_BUDGET.hideOversizedNonPiping }; }
 function makeRenderContext(renderOptions) { return { renderOptions, materialCache: new Map(), geometryCache: new Map(), stats: { geometryCacheHits: 0, geometryCacheMisses: 0, materialCacheHits: 0, materialCacheMisses: 0, estimatedGeometryBytes: 0 } }; }
-function publicRenderOptions(options = {}) { return { maxRenderableObjects: options.maxRenderableObjects, batchSize: options.batchSize, timeSliceMs: options.timeSliceMs, hideOversizedNonPiping: options.hideOversizedNonPiping, responsiveBuilder: true, progressiveRenderEnabled: true, workerFirst: true, nativeFacetGroupPrimary: true }; }
+function publicRenderOptions(options = {}) { return { nativeCurveSegments:options.nativeCurveSegments,maxRenderableObjects: options.maxRenderableObjects, batchSize: options.batchSize, timeSliceMs: options.timeSliceMs, hideOversizedNonPiping: options.hideOversizedNonPiping, responsiveBuilder: true, progressiveRenderEnabled: true, workerFirst: true, nativeFacetGroupPrimary: true }; }
 function progressivePerformanceDiagnosticsFor(context, diagnostics, group, renderOptions) { return { responsiveBuilder: true, progressiveRenderEnabled: true, meshObjectCount: diagnostics.renderableCount, groupObjectCount: group?.children?.filter?.((child) => child?.isGroup)?.length || 0, geometryCacheSize: context.geometryCache.size, materialCacheSize: context.materialCache.size, geometryCacheHits: context.stats.geometryCacheHits, geometryCacheMisses: context.stats.geometryCacheMisses, materialCacheHits: context.stats.materialCacheHits, materialCacheMisses: context.stats.materialCacheMisses, estimatedGeometryBytes: context.stats.estimatedGeometryBytes, estimatedGeometryKb: Number((context.stats.estimatedGeometryBytes / 1024).toFixed(2)), maxRenderableObjects: renderOptions.maxRenderableObjects, renderBudgeted: diagnostics.budgeted, renderBudgetSkipped: diagnostics.skippedReasons['render-budget-limit'] || 0, nativeFacetGroupPrimaryCount: diagnostics.nativeFacetGroupPrimaryCount || 0, batchSize: renderOptions.batchSize, timeSliceMs: renderOptions.timeSliceMs }; }
 function makeBoundsAccumulator() { return { hasBounds: false, min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } }; }
 function expandBoundsForInstruction(bounds, instruction = {}) { const bbox = parseBbox(instruction.bbox || instruction.rawBbox); if (bbox) { expandBounds(bounds, bbox[0], bbox[1], bbox[2]); expandBounds(bounds, bbox[3], bbox[4], bbox[5]); return; } const radius = Number.isFinite(instruction.radius) ? Math.max(instruction.radius, 0) : 0; for (const point of [vec3(instruction.axisStart), vec3(instruction.axisEnd), vec3(instruction.center)]) { if (!point) continue; expandBounds(bounds, point.x - radius, point.y - radius, point.z - radius); expandBounds(bounds, point.x + radius, point.y + radius, point.z + radius); } }

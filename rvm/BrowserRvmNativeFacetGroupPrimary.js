@@ -20,14 +20,13 @@ export function buildNativeFacetGroupObject(instruction = {}, material = null, c
   native.stats=stats;
   if(!geometry){
     const group=new THREE.Group();group.name='RVM_NATIVE_FACET_GROUP_REJECTED_CONTOURS';
-    if(outlines.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(outlines,3));g.applyMatrix4(matrix4FromCppMat3x4(native.matrix3x4));group.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0xc88832})));}
-    stampNativeFacetUserData(group,native,{policy:'rejected-native-contours',wireframeOnly:true,reason:'No polygon qualified for material triangulation',renderQuality:'native-facetgroup-rejected-contours-outline'});return group;
+    if(outlines.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(outlines,3));group.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0xc88832})));}
+    applyNativeMatrix(group,native);stampNativeFacetUserData(group,native,{policy:'rejected-native-contours',wireframeOnly:true,reason:'No polygon qualified for material triangulation',renderQuality:'native-facetgroup-rejected-contours-outline'});return group;
   }
-  geometry.applyMatrix4(matrix4FromCppMat3x4(native.matrix3x4));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
-  // Native normals are transformed by applyMatrix4; the contour normal is
-  // used only when a source normal is unavailable.
+  // Renderer normal matrix preserves native normals under the exact pose.
+  // Keep local vertices to avoid baking large translated float32 coordinates.
 
   const policy={policy:stats.rejectedPolygonCount?'partial-validated-native-contours':'solid-validated-native-contours',wireframeOnly:false,ghosted:false,reason:stats.rejectedPolygonCount?'Some native polygons were rejected; only validated material is rendered':'',renderQuality:stats.rejectedPolygonCount?'native-facetgroup-partial-contours':FACET_GROUP_RENDER_QUALITY};
   if (context?.stats) context.stats.estimatedGeometryBytes += estimateGeometryBytes(geometry);
@@ -37,10 +36,10 @@ export function buildNativeFacetGroupObject(instruction = {}, material = null, c
   const mesh = new THREE.Mesh(geometry, facetMaterial);
   mesh.name = 'RVM_NATIVE_FACET_GROUP';
 
-  if(!outlines.length){stampNativeFacetUserData(mesh,native,policy);return mesh;}
+  if(!outlines.length){applyNativeMatrix(mesh,native);stampNativeFacetUserData(mesh,native,policy);return mesh;}
   const group=new THREE.Group();group.name='RVM_NATIVE_FACET_GROUP_PARTIAL';group.add(mesh);
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(outlines,3));g.applyMatrix4(matrix4FromCppMat3x4(native.matrix3x4));
-  const lines=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0xc88832}));lines.name='RVM_REJECTED_CONTOUR_OUTLINES';lines.userData.pickable=false;group.add(lines);stampNativeFacetUserData(group,native,policy);return group;
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(outlines,3));
+  const lines=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0xc88832}));lines.name='RVM_REJECTED_CONTOUR_OUTLINES';lines.userData.pickable=false;group.add(lines);applyNativeMatrix(group,native);stampNativeFacetUserData(group,native,policy);return group;
 }
 
 function stampNativeFacetUserData(object, native, policy) {
@@ -101,6 +100,7 @@ export function facetGroupGeometry(params) {
  return {geometry,stats,outlines};
 }
 
+function applyNativeMatrix(object,native){object.matrix.copy(matrix4FromCppMat3x4(native.matrix3x4));object.matrixAutoUpdate=false;object.matrixWorldNeedsUpdate=true;}
 function matrix4FromCppMat3x4(m) {
   return new THREE.Matrix4().set(
     m[0], m[3], m[6], m[9],

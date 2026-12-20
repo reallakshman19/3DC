@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {nativeAnalyticKind,buildNativeAnalyticObject} from './BrowserRvmNativeAnalyticPrimary.js';
 import { collectBrowserRvmRenderInstructions } from './BrowserRvmRenderContractAdapter.js';
 import {
   buildNativeFacetGroupObject,
@@ -80,6 +81,9 @@ export function buildBrowserRvmRenderSceneFromInstructions(instructions = [], op
     attCounts: { enriched: 0, plain: 0 },
     bboxPromotedSolidsBlockedCount: 0,
     placeholderWireframeCount: 0,
+    nativeAnalyticPrimaryCount: 0,
+    nativeLineCount: 0,
+    nativeAnalyticCounts: {},
     nativeFacetGroupPrimaryCount: 0,
     nativeFacetGroupPolygonCount: 0,
     nativeFacetGroupTriangleCount: 0,
@@ -114,6 +118,7 @@ export function buildBrowserRvmRenderSceneFromInstructions(instructions = [], op
     bump(diagnostics.renderQualityCounts, mesh.userData?.renderQuality || renderQualityFor(rawPrimitive, effectivePrimitive));
     if (mesh.userData?.bboxPromotedSolidBlocked) diagnostics.bboxPromotedSolidsBlockedCount += 1;
     if (mesh.userData?.browserRvmBboxPlaceholderWireframe) diagnostics.placeholderWireframeCount += 1;
+    if(mesh.userData?.browserRvmNativeAnalyticPrimary){diagnostics.nativeAnalyticPrimaryCount++;bump(diagnostics.nativeAnalyticCounts,String(mesh.userData.browserRvmNativePrimitiveCode));if(mesh.userData.browserRvmNativePrimitiveCode===10)diagnostics.nativeLineCount++;}
     if (mesh.userData?.browserRvmNativeFacetGroupPrimary) {
       diagnostics.nativeFacetGroupPrimaryCount += 1;
       diagnostics.nativeFacetGroupPolygonCount += Number(mesh.userData.browserRvmNativeFacetGroupPolygonCount || 0);
@@ -159,7 +164,11 @@ export function buildInstructionObject(instruction = {}, options = {}, context =
   const renderOptions = options.renderOptions || normalizeRenderOptions(options);
   const material = materialForPrimitive(rawPrimitive, effectivePrimitive, { ...options, ...renderOptions }, context);
 
-  let object = null;
+  let object = nativeAnalyticKind(instruction)?buildNativeAnalyticObject(instruction,material,renderOptions):null;
+  if(!object&&nativeAnalyticKind(instruction)){
+    const warning=bboxWireframeObject(instruction,center,'RVM_NATIVE_BBOX_PLACEHOLDER',options,context);
+    if(!warning)return null;warning.userData={...warning.userData,effectiveRenderPrimitive:'RVM_NATIVE_BBOX_PLACEHOLDER',renderQuality:'unsupported-native-parameter-record'};object=warning;
+  }
   if (effectivePrimitive === 'RVM_NATIVE_FACET_GROUP') {
     object = buildNativeFacetGroupObject(instruction, material, context);
   }
@@ -198,6 +207,7 @@ export function buildInstructionObject(instruction = {}, options = {}, context =
   }
 
   if (!object) return null;
+  if(object.userData?.browserRvmNativeAnalyticPrimary&&context?.stats){const g=object.geometry;context.stats.estimatedGeometryBytes+=(g.index?.array?.byteLength||0)+Object.values(g.attributes||{}).reduce((n,a)=>n+(a.array?.byteLength||0),0);}
   const displayName = String(instruction.displayName || instruction.sourcePath || instruction.sourceName || rawPrimitive).trim() || rawPrimitive;
   const actualEffectivePrimitive = object.userData?.effectiveRenderPrimitive || effectivePrimitive;
   const renderQuality = object.userData?.renderQuality || renderQualityFor(rawPrimitive, actualEffectivePrimitive);
@@ -382,6 +392,7 @@ function valveLikeObject(center, axis, length, radius, material, context = null)
 }
 
 function effectivePrimitiveFor(rawPrimitive, instruction = {}) {
+  const nativeKind=nativeAnalyticKind(instruction);if(nativeKind)return nativeKind;
   const primitive = primitiveName(rawPrimitive);
   const type = String(instruction.type || '').toUpperCase();
   const kind = String(instruction.kind || '').toUpperCase();
