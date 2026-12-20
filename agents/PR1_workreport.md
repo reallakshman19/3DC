@@ -1,5 +1,5 @@
 # GEO-42 — native RVM receiving interoperability corrective workreport
-PR: PENDING; branch: codex/geo42-native-rvm-receiver; baseline: a43765008863fa93cccb7186bfea3af24bde562f.
+PR: #1; branch: codex/geo42-native-rvm-receiver; baseline: a43765008863fa93cccb7186bfea3af24bde562f.
 Owner explicitly authorized separate draft PR during GEO-41–45; never merge or deploy without separate approval.
 ## Design and root causes
 The actual five source-derived binary RVMs and standalone Huldra raw native file reproduced the facet decode failure (undefined contour cap, arbitrary 400 polygons), generic CNTB names rejected by catalogue-word heuristics, and CADC nested NEW/END / := ATT syntax not recognized.
